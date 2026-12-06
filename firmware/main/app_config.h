@@ -19,7 +19,11 @@
 #define BME680_HEATER_TEMP_C 320
 #define BME680_HEATER_DUR_MS 150
 
+/* Altitude: ISA pressure altitude referenced to standard sea level. */
+#define SEA_LEVEL_PRESSURE_HPA 1013.25f
+
 /* Timing */
 #define SENSOR_PERIOD_MS     1000
 #define PAGE_PERIOD_MS       3000
 #define SENSOR_RETRY_MS      5000
+#define SPLASH_MIN_MS        2500

@@ -1,17 +1,24 @@
 #include "app_config.h"
+
+#include <stdio.h>
+
+#include "altitude.h"
 #include "bme680.h"
 #include "display.h"
+#include "esp_app_desc.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "i2c_bus.h"
+#include "splash.h"
 #include "ui.h"
 
 static const char *TAG = "app";
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "MiniWeatherStation booting");
+    const char *version = esp_app_get_description()->version;
+    ESP_LOGI(TAG, "MiniWeatherStation v%s", version);
 
     if (i2c_bus_init() != ESP_OK) {
         ESP_LOGE(TAG, "I2C bus init failed, halting");
@@ -28,6 +35,9 @@ void app_main(void)
                  OLED_ADDR_PRIMARY, OLED_ADDR_ALT);
     }
 
+    splash_start(version);
+    splash_status("I2C OK");
+
     uint8_t bme_addr = i2c_bus_find(BME680_ADDR_PRIMARY, BME680_ADDR_ALT);
     bool sensor_ok = false;
     if (bme_addr != 0) {
@@ -37,16 +47,22 @@ void app_main(void)
                  BME680_ADDR_PRIMARY, BME680_ADDR_ALT);
     }
 
-    if (display_ok) {
-        if (sensor_ok) {
-            ui_render_boot();
-            vTaskDelay(pdMS_TO_TICKS(1200));
-        } else {
-            ui_render_error("BME680 MISSING", "CHECK I2C WIRING");
-        }
+    char status[24];
+    if (sensor_ok) {
+        snprintf(status, sizeof(status), "BME680 0x%02X OK", bme_addr);
+    } else {
+        snprintf(status, sizeof(status), "BME680 FAIL");
+    }
+    splash_status(status);
+    splash_status("READY");
+    splash_finish();
+
+    if (display_ok && !sensor_ok) {
+        ui_render_error("BME680 MISSING", "CHECK I2C WIRING");
     }
 
     bme680_reading_t reading = {0};
+    float altitude_m = 0.0f;
     bool have_data = false;
     ui_page_t page = UI_PAGE_CLIMATE;
     bool need_render = true;
@@ -59,6 +75,7 @@ void app_main(void)
 
         if (sensor_ok) {
             if (bme680_read(&reading)) {
+                altitude_m = pressure_to_altitude_m(reading.pressure_hpa);
                 have_data = true;
             } else {
                 ESP_LOGW(TAG, "BME680 read failed, will retry");
@@ -89,7 +106,7 @@ void app_main(void)
             } else if (!have_data) {
                 ui_render_error("BME680 STARTING", "PLEASE WAIT");
             } else {
-                ui_render(page, &reading);
+                ui_render(page, &reading, altitude_m);
             }
             need_render = false;
         }

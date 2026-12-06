@@ -9,6 +9,7 @@
 #include "esp_lcd_panel_ssd1306.h"
 #include "esp_log.h"
 #include "font.h"
+#include "font_large.h"
 #include "i2c_bus.h"
 
 static const char *TAG = "display";
@@ -25,6 +26,14 @@ static void fb_set_px(int x, int y)
         return;
     }
     s_fb[(y / 8) * OLED_WIDTH + x] |= (uint8_t)(1u << (y % 8));
+}
+
+static void fb_clear_px(int x, int y)
+{
+    if (x < 0 || x >= OLED_WIDTH || y < 0 || y >= OLED_HEIGHT) {
+        return;
+    }
+    s_fb[(y / 8) * OLED_WIDTH + x] &= (uint8_t)~(1u << (y % 8));
 }
 
 bool display_ready(void)
@@ -97,6 +106,28 @@ void display_flush(void)
     esp_lcd_panel_draw_bitmap(s_panel, 0, 0, OLED_WIDTH, OLED_HEIGHT, s_fb);
 }
 
+static void draw_char_8x8(int x, int y, unsigned char c, int scale, bool invert)
+{
+    const uint8_t *glyph = font8x8_basic[c];
+    for (int row = 0; row < 8; row++) {
+        uint8_t bits = glyph[row];
+        for (int col = 0; col < 8; col++) {
+            if ((bits & (1u << col)) == 0) {
+                continue;
+            }
+            for (int dy = 0; dy < scale; dy++) {
+                for (int dx = 0; dx < scale; dx++) {
+                    if (invert) {
+                        fb_clear_px(x + col * scale + dx, y + row * scale + dy);
+                    } else {
+                        fb_set_px(x + col * scale + dx, y + row * scale + dy);
+                    }
+                }
+            }
+        }
+    }
+}
+
 void display_text(int x, int y, const char *text, int scale)
 {
     if (s_panel == NULL || text == NULL || scale < 1) {
@@ -109,22 +140,70 @@ void display_text(int x, int y, const char *text, int scale)
         if (c < 32 || c > 126) {
             c = ' ';
         }
-        const uint8_t *glyph = font8x8_basic[c];
-        for (int row = 0; row < 8; row++) {
-            uint8_t bits = glyph[row];
-            for (int col = 0; col < 8; col++) {
-                if ((bits & (1u << col)) == 0) {
+        draw_char_8x8(cursor_x, y, c, scale, false);
+        cursor_x += 8 * scale;
+    }
+}
+
+void display_text_inverted(int x, int y, const char *text)
+{
+    if (s_panel == NULL || text == NULL) {
+        return;
+    }
+
+    int cursor_x = x;
+    for (const char *p = text; *p != '\0'; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 32 || c > 126) {
+            c = ' ';
+        }
+        draw_char_8x8(cursor_x, y, c, 1, true);
+        cursor_x += 8;
+    }
+}
+
+void display_text_large(int x, int y, const char *text)
+{
+    if (s_panel == NULL || text == NULL) {
+        return;
+    }
+
+    int cursor_x = x;
+    for (const char *p = text; *p != '\0'; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 32 || c > 126) {
+            c = ' ';
+        }
+        const uint8_t *glyph = font5x7[c - 32];
+        for (int col = 0; col < FONT_LARGE_GLYPH_COLS; col++) {
+            uint8_t bits = glyph[col];
+            for (int row = 0; row < FONT_LARGE_GLYPH_ROWS; row++) {
+                if ((bits & (1u << row)) == 0) {
                     continue;
                 }
-                for (int dy = 0; dy < scale; dy++) {
-                    for (int dx = 0; dx < scale; dx++) {
-                        fb_set_px(cursor_x + col * scale + dx,
-                                  y + row * scale + dy);
+                for (int dy = 0; dy < FONT_LARGE_SCALE; dy++) {
+                    for (int dx = 0; dx < FONT_LARGE_SCALE; dx++) {
+                        /* 14 px glyph centred in the 16 px row */
+                        fb_set_px(cursor_x + col * FONT_LARGE_SCALE + dx,
+                                  y + 1 + row * FONT_LARGE_SCALE + dy);
                     }
                 }
             }
         }
-        cursor_x += 8 * scale;
+        cursor_x += FONT_LARGE_ADVANCE;
+    }
+}
+
+void display_fill_rect(int x, int y, int width, int height, bool on)
+{
+    for (int dy = 0; dy < height; dy++) {
+        for (int dx = 0; dx < width; dx++) {
+            if (on) {
+                fb_set_px(x + dx, y + dy);
+            } else {
+                fb_clear_px(x + dx, y + dy);
+            }
+        }
     }
 }
 

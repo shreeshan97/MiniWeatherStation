@@ -45,13 +45,24 @@ idf.py build flash monitor -p /dev/ttyACM0
 
 ## Behaviour
 
+- Boot splash: title, live I2C/BME680 status line, and firmware version (1.0.0);
+  minimum 2.5 s.
 - Scans the I2C bus at boot and auto-selects the OLED/BME680 addresses.
 - Reads the BME680 in forced mode once per second (320 °C / 150 ms heater).
-- Two pages alternate every 3 seconds:
-  - **Climate**: large temperature, humidity below.
-  - **Pressure**: large pressure in hPa, gas resistance in kΩ below.
+- Two pages alternate every 3 seconds, each with two large 10x16 rows:
+  - **Climate**: `TMP 30.1C`, `HUM 40.9%`
+  - **Altitude/pressure**: `ALT 879m`, `PRS 912hPa`
+- Altitude is ISA pressure altitude referenced to 1013.25 hPa; it is not true
+  ground elevation and drifts with weather.
 - If the BME680 is missing or a read fails, the display shows an error and the
   firmware retries initialisation every 5 seconds.
+- Gas resistance is logged over serial but not displayed.
+
+## Version
+
+`firmware/version.txt` is the single source of truth (currently `1.0.0`).
+ESP-IDF embeds it as the app version; it is printed at boot and shown on the
+splash screen. `idf.py app-info` reports the same value.
 
 ## Layout
 
@@ -59,17 +70,21 @@ idf.py build flash monitor -p /dev/ttyACM0
 firmware/
   CMakeLists.txt
   sdkconfig.defaults
+  version.txt
   main/
-    main.c        app loop + page rotation
-    i2c_bus.c/.h  shared bus, probing, boot scan
-    display.c/.h  SSD1306 panel + framebuffer + text
-    font.c/.h     8x8 public-domain bitmap font
-    bme680.c/.h   Bosch BME68x SensorAPI glue
-    ui.c/.h       two-page renderer
+    main.c          app loop + page rotation
+    i2c_bus.c/.h    shared bus, probing, boot scan
+    display.c/.h    SSD1306 panel + framebuffer + text
+    font.c/.h       8x8 bitmap font
+    font_large.c/.h 5x7 glyphs rendered at 2x (10x16 cells)
+    splash.c/.h     boot splash + status lines
+    altitude.c/.h   ISA pressure altitude
+    bme680.c/.h     Bosch BME68x SensorAPI glue
+    ui.c/.h         data page renderer
   components/
-    bme68x/       vendored Bosch BME68x SensorAPI (BSD-3, see LICENSE)
+    bme68x/         vendored Bosch BME68x SensorAPI (BSD-3, see LICENSE)
   bringup/
-    i2c_scan/     standalone bus scanner
+    i2c_scan/       standalone bus scanner
 ```
 
 ## Wiring
