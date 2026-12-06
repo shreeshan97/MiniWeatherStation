@@ -20,9 +20,9 @@ void splash_start(const char *version)
 
     display_clear();
 
-    /* Title bar: 16 px tall, double-height inverted text. */
-    display_fill_rect(0, 0, OLED_WIDTH, 16, true);
-    display_text_tall_inverted(4, 0, "Weather Station");
+    /* Title bar: 12 px tall, 1.5x height inverted text. */
+    display_fill_rect(0, 0, OLED_WIDTH, 12, true);
+    display_text_title_inverted(4, 0, "Weather Station");
 
     char buf[24];
     snprintf(buf, sizeof(buf), "v%s", version != NULL ? version : "?");
@@ -37,9 +37,9 @@ void splash_status(const char *message)
         return;
     }
 
-    display_fill_rect(0, 16, OLED_WIDTH, 8, false);
+    display_fill_rect(0, 14, OLED_WIDTH, 8, false);
     if (message != NULL) {
-        display_text(4, 16, message, 1);
+        display_text(4, 14, message, 1);
     }
     display_flush();
 

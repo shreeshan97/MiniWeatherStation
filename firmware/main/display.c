@@ -162,11 +162,14 @@ void display_text_inverted(int x, int y, const char *text)
     }
 }
 
-void display_text_tall_inverted(int x, int y, const char *text)
+void display_text_title_inverted(int x, int y, const char *text)
 {
     if (s_panel == NULL || text == NULL) {
         return;
     }
+
+    /* 8 source rows -> 12 output rows (1.5x, nearest neighbour). */
+    static const uint8_t row_map[12] = {0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7};
 
     int cursor_x = x;
     for (const char *p = text; *p != '\0'; p++) {
@@ -175,14 +178,13 @@ void display_text_tall_inverted(int x, int y, const char *text)
             c = ' ';
         }
         const uint8_t *glyph = font8x8_basic[c];
-        for (int row = 0; row < 8; row++) {
-            uint8_t bits = glyph[row];
+        for (int row = 0; row < 12; row++) {
+            uint8_t bits = glyph[row_map[row]];
             for (int col = 0; col < 8; col++) {
                 if ((bits & (1u << col)) == 0) {
                     continue;
                 }
-                fb_clear_px(cursor_x + col, y + row * 2);
-                fb_clear_px(cursor_x + col, y + row * 2 + 1);
+                fb_clear_px(cursor_x + col, y + row);
             }
         }
         cursor_x += 8;
