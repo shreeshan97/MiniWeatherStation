@@ -6,6 +6,7 @@
 typedef enum {
     UI_PAGE_CLIMATE = 0, /* temperature + humidity */
     UI_PAGE_PRESSURE,    /* altitude + pressure */
+    UI_PAGE_AIR,         /* IAQ + VOC */
     UI_PAGE_COUNT,
 } ui_page_t;
 

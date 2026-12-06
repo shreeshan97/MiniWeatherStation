@@ -9,5 +9,5 @@ idf_component_register(
          "splash.c"
          "ui.c"
     INCLUDE_DIRS "."
-    REQUIRES esp_driver_i2c esp_lcd bme68x esp_app_format
+    REQUIRES esp_driver_i2c esp_lcd bme68x bsec esp_app_format nvs_flash esp_timer
 )

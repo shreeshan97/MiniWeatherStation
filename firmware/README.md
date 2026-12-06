@@ -45,18 +45,23 @@ idf.py build flash monitor -p /dev/ttyACM0
 
 ## Behaviour
 
-- Boot splash: title, live I2C/BME680 status line, and firmware version (1.0.0);
-  minimum 2.5 s.
+- Boot splash: title, live I2C / BME680 / BSEC status, and firmware version
+  (1.0.0); minimum 2.5 s.
 - Scans the I2C bus at boot and auto-selects the OLED/BME680 addresses.
-- Reads the BME680 in forced mode once per second (320 °C / 150 ms heater).
-- Two pages alternate every 3 seconds, each with two large 10x16 rows:
+- Bosch BSEC2 runs the BME680 at the LP rate (3 s) with the 3.3 V / 4-day IAQ
+  configuration.
+- Three pages alternate every 3 seconds, each with two large 10x16 rows:
   - **Climate**: `TMP 30.1C`, `HUM 40.9%`
   - **Altitude/pressure**: `ALT 879m`, `PRS 912hPa`
+  - **Air**: `IAQ 72*`, `VOC 0.8ppm` (`*` while accuracy < 3, `--` at 0)
 - Altitude is ISA pressure altitude referenced to 1013.25 hPa; it is not true
   ground elevation and drifts with weather.
+- BSEC calibration state is stored in NVS on accuracy changes and every 6 hours,
+  and restored at boot. Full accuracy takes ~4 days of continuous operation;
+  afterwards boots resume from the saved state.
+- CO2 equivalent, accuracy, raw gas and compensated T/H are logged over serial.
 - If the BME680 is missing or a read fails, the display shows an error and the
   firmware retries initialisation every 5 seconds.
-- Gas resistance is logged over serial but not displayed.
 
 ## Version
 
@@ -83,6 +88,7 @@ firmware/
     ui.c/.h         data page renderer
   components/
     bme68x/         vendored Bosch BME68x SensorAPI (BSD-3, see LICENSE)
+    bsec/           Bosch BSEC2 binary + 3.3 V/3 s/4-day config (Bosch licence)
   bringup/
     i2c_scan/       standalone bus scanner
 ```

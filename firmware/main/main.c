@@ -54,6 +54,7 @@ void app_main(void)
         snprintf(status, sizeof(status), "BME680 FAIL");
     }
     splash_status(status);
+    splash_status(bme680_air_quality_ready() ? "BSEC OK" : "BSEC FAIL");
     splash_status("READY");
     splash_finish();
 
@@ -74,15 +75,17 @@ void app_main(void)
         TickType_t now = xTaskGetTickCount();
 
         if (sensor_ok) {
-            if (bme680_read(&reading)) {
+            int rc = bme680_poll(&reading);
+            if (rc > 0) {
                 altitude_m = pressure_to_altitude_m(reading.pressure_hpa);
                 have_data = true;
-            } else {
-                ESP_LOGW(TAG, "BME680 read failed, will retry");
+                need_render = true;
+            } else if (rc < 0) {
+                ESP_LOGW(TAG, "BME680 poll failed, will retry");
                 sensor_ok = false;
                 last_retry = now;
+                need_render = true;
             }
-            need_render = true;
         } else if (bme_addr != 0 &&
                    (now - last_retry) >= pdMS_TO_TICKS(SENSOR_RETRY_MS)) {
             last_retry = now;
@@ -96,21 +99,23 @@ void app_main(void)
 
         if ((now - last_page) >= pdMS_TO_TICKS(PAGE_PERIOD_MS)) {
             last_page = now;
-            page = (page == UI_PAGE_CLIMATE) ? UI_PAGE_PRESSURE : UI_PAGE_CLIMATE;
+            page = (ui_page_t)((page + 1) % UI_PAGE_COUNT);
             need_render = true;
         }
 
         if (display_ok && need_render) {
             if (!sensor_ok) {
                 ui_render_error("BME680 MISSING", "CHECK I2C WIRING");
+            } else if (!bme680_air_quality_ready()) {
+                ui_render_error("BSEC FAIL", "CHECK CONFIG");
             } else if (!have_data) {
-                ui_render_error("BME680 STARTING", "PLEASE WAIT");
+                ui_render_error("BSEC STARTING", "PLEASE WAIT");
             } else {
                 ui_render(page, &reading, altitude_m);
             }
             need_render = false;
         }
 
-        vTaskDelay(pdMS_TO_TICKS(SENSOR_PERIOD_MS));
+        vTaskDelay(pdMS_TO_TICKS(POLL_PERIOD_MS));
     }
 }
