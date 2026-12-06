@@ -50,10 +50,12 @@ idf.py build flash monitor -p /dev/ttyACM0
 - Scans the I2C bus at boot and auto-selects the OLED/BME680 addresses.
 - Bosch BSEC2 runs the BME680 at the LP rate (3 s) with the 3.3 V / 4-day IAQ
   configuration.
-- Three pages alternate every 3 seconds, each with two large 10x16 rows:
-  - **Climate**: `TMP 30.1C`, `HUM 40.9%`
-  - **Altitude/pressure**: `ALT 879m`, `PRS 912hPa`
-  - **Air**: `IAQ 72*`, `VOC 0.8ppm` (`*` while accuracy < 3, `--` at 0)
+- Three pages alternate every 3 seconds, each with two large 10x16 rows and
+  smaller 8x12 units:
+  - **Climate**: `TMP 30.1 C`, `HUM 40.9 %`
+  - **Altitude/pressure**: `ALT 879 m`, `PRS 912 hPa`
+  - **Air**: `IAQ *72`, `VOC 0.8 ppm` (`*` before IAQ while accuracy < 3,
+    `--` at accuracy 0)
 - Altitude is ISA pressure altitude referenced to 1013.25 hPa; it is not true
   ground elevation and drifts with weather.
 - BSEC calibration state is stored in NVS on accuracy changes and every 6 hours,
@@ -62,6 +64,18 @@ idf.py build flash monitor -p /dev/ttyACM0
 - CO2 equivalent, accuracy, raw gas and compensated T/H are logged over serial.
 - If the BME680 is missing or a read fails, the display shows an error and the
   firmware retries initialisation every 5 seconds.
+
+## Air-quality interpretation
+
+- **IAQ** is 0–500: 0–50 excellent, 51–100 good, 101–150 lightly polluted,
+  151–200 moderately polluted, 201–250 heavily polluted, 251–350 severely
+  polluted, 351–500 extremely polluted.
+- **bVOCe** (breath-VOC equivalent) typically reads ~0.5–10+ ppm: ~0.5–1.0 low,
+  1.0–3.0 elevated, 3.0–10 high, >10 very high. It is an estimate, not a
+  calibrated selective VOC measurement.
+
+See the top-level [`README.md`](../README.md#air-quality-ranges) for the full
+tables and caveats.
 
 ## Version
 
