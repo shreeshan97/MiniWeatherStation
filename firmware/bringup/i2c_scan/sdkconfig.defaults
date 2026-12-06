@@ -1,0 +1,5 @@
+# Console over the ESP32-C3 native USB-Serial/JTAG port (/dev/ttyACM0).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# ESP32-C3 Super Mini has 4 MB of embedded flash.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
