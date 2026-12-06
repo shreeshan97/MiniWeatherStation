@@ -16,6 +16,9 @@ void display_text(int x, int y, const char *text, int scale);
 /** Draw 8x8-font text in inverse video (clears pixels), scale 1. */
 void display_text_inverted(int x, int y, const char *text);
 
+/** Draw 8x8-font text at double height (8x16) in inverse video. */
+void display_text_tall_inverted(int x, int y, const char *text);
+
 /** Draw 10x16 large text (5x7 font at 2x), 12 px advance. */
 void display_text_large(int x, int y, const char *text);
 

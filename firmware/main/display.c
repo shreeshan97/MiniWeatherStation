@@ -162,6 +162,33 @@ void display_text_inverted(int x, int y, const char *text)
     }
 }
 
+void display_text_tall_inverted(int x, int y, const char *text)
+{
+    if (s_panel == NULL || text == NULL) {
+        return;
+    }
+
+    int cursor_x = x;
+    for (const char *p = text; *p != '\0'; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 32 || c > 126) {
+            c = ' ';
+        }
+        const uint8_t *glyph = font8x8_basic[c];
+        for (int row = 0; row < 8; row++) {
+            uint8_t bits = glyph[row];
+            for (int col = 0; col < 8; col++) {
+                if ((bits & (1u << col)) == 0) {
+                    continue;
+                }
+                fb_clear_px(cursor_x + col, y + row * 2);
+                fb_clear_px(cursor_x + col, y + row * 2 + 1);
+            }
+        }
+        cursor_x += 8;
+    }
+}
+
 void display_text_large(int x, int y, const char *text)
 {
     if (s_panel == NULL || text == NULL) {
