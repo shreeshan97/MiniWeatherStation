@@ -24,4 +24,5 @@
 #define POLL_PERIOD_MS       100
 #define PAGE_PERIOD_MS       3000
 #define SENSOR_RETRY_MS      5000
-#define SPLASH_MIN_MS        2500
+#define SPLASH_MIN_MS        3000
+#define SPLASH_STATUS_MS     500

@@ -43,7 +43,7 @@ void splash_status(const char *message)
     }
     display_flush();
 
-    vTaskDelay(pdMS_TO_TICKS(250));
+    vTaskDelay(pdMS_TO_TICKS(SPLASH_STATUS_MS));
 }
 
 void splash_finish(void)
