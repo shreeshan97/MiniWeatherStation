@@ -5,6 +5,7 @@ idf_component_register(
          "font.c"
          "font_large.c"
          "bme680.c"
+         "button.c"
          "altitude.c"
          "splash.c"
          "ui.c"

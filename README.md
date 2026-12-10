@@ -16,6 +16,8 @@ and a **breath-VOC equivalent** estimate, both shown on the OLED.
 - Boot splash with live I2C / BME680 / BSEC status and firmware version.
 - BSEC calibration state persisted in NVS: reboots resume calibration instead of
   restarting the ~4-day profile.
+- BOOT button: long press (3 s) blanks the OLED; press RESET to reboot and
+  restore the display.
 - Standalone operation — any USB power source works; no host or serial
   connection is needed after flashing.
 

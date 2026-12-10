@@ -18,6 +18,7 @@ static const char *TAG = "display";
 #define FB_SIZE    (OLED_WIDTH * FB_PAGES)
 
 static esp_lcd_panel_handle_t s_panel;
+static bool s_on;
 static uint8_t s_fb[FB_SIZE];
 
 static void fb_set_px(int x, int y)
@@ -39,6 +40,20 @@ static void fb_clear_px(int x, int y)
 bool display_ready(void)
 {
     return s_panel != NULL;
+}
+
+bool display_is_on(void)
+{
+    return s_panel != NULL && s_on;
+}
+
+void display_set_on(bool on)
+{
+    if (s_panel == NULL || on == s_on) {
+        return;
+    }
+    esp_lcd_panel_disp_on_off(s_panel, on);
+    s_on = on;
 }
 
 bool display_init(uint8_t i2c_addr)
@@ -85,6 +100,7 @@ bool display_init(uint8_t i2c_addr)
     ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, true));
+    s_on = true;
 
     display_clear();
     display_flush();
@@ -100,7 +116,7 @@ void display_clear(void)
 
 void display_flush(void)
 {
-    if (s_panel == NULL) {
+    if (!display_is_on()) {
         return;
     }
     esp_lcd_panel_draw_bitmap(s_panel, 0, 0, OLED_WIDTH, OLED_HEIGHT, s_fb);

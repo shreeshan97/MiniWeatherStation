@@ -4,6 +4,7 @@
 
 #include "altitude.h"
 #include "bme680.h"
+#include "button.h"
 #include "display.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -19,6 +20,8 @@ void app_main(void)
 {
     const char *version = esp_app_get_description()->version;
     ESP_LOGI(TAG, "MiniWeatherStation v%s", version);
+
+    button_init();
 
     if (i2c_bus_init() != ESP_OK) {
         ESP_LOGE(TAG, "I2C bus init failed, halting");
@@ -54,7 +57,15 @@ void app_main(void)
         snprintf(status, sizeof(status), "BME680 FAIL");
     }
     splash_status(status);
-    splash_status(bme680_air_quality_ready() ? "BSEC OK" : "BSEC FAIL");
+
+    char bsec_status[24];
+    uint8_t cal;
+    if (bme680_bsec_calibration(&cal)) {
+        snprintf(bsec_status, sizeof(bsec_status), "BSEC CAL %u", cal);
+    } else {
+        snprintf(bsec_status, sizeof(bsec_status), "BSEC CAL --");
+    }
+    splash_status(bsec_status);
     splash_status("READY");
     splash_finish();
 
@@ -73,6 +84,18 @@ void app_main(void)
 
     while (true) {
         TickType_t now = xTaskGetTickCount();
+
+        button_event_t ev = button_poll();
+        if (ev == BUTTON_EVENT_LONG) {
+            if (display_ok) {
+                if (display_is_on()) {
+                    display_set_on(false);
+                } else {
+                    display_set_on(true);
+                    need_render = true;
+                }
+            }
+        }
 
         if (sensor_ok) {
             int rc = bme680_poll(&reading);
@@ -103,7 +126,7 @@ void app_main(void)
             need_render = true;
         }
 
-        if (display_ok && need_render) {
+        if (display_ok && need_render && display_is_on()) {
             if (!sensor_ok) {
                 ui_render_error("BME680 MISSING", "CHECK I2C WIRING");
             } else if (!bme680_air_quality_ready()) {

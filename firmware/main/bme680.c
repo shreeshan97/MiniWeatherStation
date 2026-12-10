@@ -1,5 +1,6 @@
 #include "bme680.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "app_config.h"
@@ -21,6 +22,7 @@ static const char *TAG = "bme680";
 #define BSEC_SAVE_PERIOD_US        (6LL * 60 * 60 * 1000000LL)
 #define NVS_NAMESPACE              "weather"
 #define NVS_KEY_STATE              "bsec_state"
+#define NVS_KEY_ACCURACY           "bsec_acc"
 
 static i2c_master_dev_handle_t s_i2c_dev;
 static struct bme68x_dev s_dev;
@@ -28,6 +30,8 @@ static struct bme68x_conf s_conf;
 static bool s_sensor_ready;
 
 static bool s_bsec_ready;
+static uint8_t s_calibration_accuracy;
+static bool s_calibration_known;
 static int64_t s_next_call_ns;
 static bsec_output_t s_outputs[BSEC_NUMBER_OUTPUTS];
 static uint8_t s_n_outputs;
@@ -38,6 +42,16 @@ static bool s_nvs_ready;
 static nvs_handle_t s_nvs;
 
 static uint8_t s_work[BSEC_MAX_WORKBUFFER_SIZE];
+
+static uint32_t state_hash(const uint8_t *data, uint32_t length)
+{
+    uint32_t hash = 2166136261u; /* FNV-1a */
+    for (uint32_t i = 0; i < length; i++) {
+        hash ^= data[i];
+        hash *= 16777619u;
+    }
+    return hash;
+}
 
 static int8_t bme680_i2c_read(uint8_t reg_addr, uint8_t *reg_data, uint32_t length,
                               void *intf_ptr)
@@ -118,6 +132,8 @@ static void bsec_restore_state(void)
 
     esp_err_t err = nvs_get_blob(s_nvs, NVS_KEY_STATE, state, &length);
     if (err == ESP_OK && length > 0) {
+        ESP_LOGI(TAG, "BSEC state loaded: %u bytes, hash %08X",
+                 (unsigned)length, (unsigned)state_hash(state, (uint32_t)length));
         bsec_library_return_t rslt = bsec_set_state(state, (uint32_t)length,
                                                     s_work, sizeof(s_work));
         if (rslt == BSEC_OK) {
@@ -125,6 +141,15 @@ static void bsec_restore_state(void)
         } else {
             ESP_LOGW(TAG, "BSEC state restore failed (%d)", rslt);
         }
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGW(TAG, "NVS state read failed: %s", esp_err_to_name(err));
+    }
+
+    uint8_t accuracy;
+    if (nvs_get_u8(s_nvs, NVS_KEY_ACCURACY, &accuracy) == ESP_OK) {
+        s_calibration_accuracy = accuracy;
+        s_calibration_known = true;
+        ESP_LOGI(TAG, "BSEC calibration level restored: %u/3", accuracy);
     }
 }
 
@@ -146,12 +171,21 @@ static void bsec_save_state(uint8_t accuracy)
     bsec_library_return_t rslt = bsec_get_state(0, state, sizeof(state),
                                                 s_work, sizeof(s_work), &length);
     if (rslt == BSEC_OK) {
-        if (nvs_set_blob(s_nvs, NVS_KEY_STATE, state, length) == ESP_OK) {
-            nvs_commit(s_nvs);
-            ESP_LOGI(TAG, "BSEC state saved (%u bytes, accuracy %u)",
-                     (unsigned)length, accuracy);
+        uint32_t hash = state_hash(state, length);
+        esp_err_t blob_err = nvs_set_blob(s_nvs, NVS_KEY_STATE, state, length);
+        esp_err_t acc_err = nvs_set_u8(s_nvs, NVS_KEY_ACCURACY, accuracy);
+        esp_err_t commit_err = nvs_commit(s_nvs);
+        if (blob_err == ESP_OK && acc_err == ESP_OK && commit_err == ESP_OK) {
+            s_calibration_accuracy = accuracy;
+            s_calibration_known = true;
+            ESP_LOGI(TAG, "BSEC state saved (%u bytes, hash %08X, accuracy %u)",
+                     (unsigned)length, (unsigned)hash, accuracy);
             s_last_accuracy = accuracy;
             s_last_save_us = now;
+        } else {
+            ESP_LOGE(TAG, "BSEC state save failed: blob=%s acc=%s commit=%s",
+                     esp_err_to_name(blob_err), esp_err_to_name(acc_err),
+                     esp_err_to_name(commit_err));
         }
     }
 }
@@ -159,6 +193,15 @@ static void bsec_save_state(uint8_t accuracy)
 bool bme680_air_quality_ready(void)
 {
     return s_bsec_ready;
+}
+
+bool bme680_bsec_calibration(uint8_t *accuracy)
+{
+    if (!s_calibration_known || accuracy == NULL) {
+        return false;
+    }
+    *accuracy = s_calibration_accuracy;
+    return true;
 }
 
 bool bme680_begin(i2c_master_bus_handle_t bus, uint8_t addr)
@@ -207,11 +250,18 @@ bool bme680_begin(i2c_master_bus_handle_t bus, uint8_t addr)
     s_n_outputs = 0;
     s_last_accuracy = 0xFF;
     s_last_save_us = 0;
+    s_calibration_known = false;
 
     bsec_library_return_t bsec_rslt = bsec_init();
     if (bsec_rslt != BSEC_OK) {
         ESP_LOGE(TAG, "bsec_init failed (%d)", bsec_rslt);
         return true; /* sensor still works for T/P/H */
+    }
+
+    bsec_version_t version;
+    if (bsec_get_version(&version) == BSEC_OK) {
+        ESP_LOGI(TAG, "BSEC version %u.%u.%u", version.major, version.minor,
+                 version.major_bugfix);
     }
 
     bsec_rslt = bsec_set_configuration(bsec_config_iaq, bsec_config_iaq_len,
@@ -220,6 +270,7 @@ bool bme680_begin(i2c_master_bus_handle_t bus, uint8_t addr)
         ESP_LOGE(TAG, "bsec_set_configuration failed (%d)", bsec_rslt);
         return true;
     }
+    ESP_LOGI(TAG, "BSEC config applied: %u bytes", (unsigned)bsec_config_iaq_len);
 
     bsec_restore_state();
 

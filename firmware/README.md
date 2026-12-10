@@ -45,8 +45,8 @@ idf.py build flash monitor -p /dev/ttyACM0
 
 ## Behaviour
 
-- Boot splash: 12 px title, live I2C / BME680 / BSEC status, and firmware
-  version (1.0.0); minimum 3 s, status line every 0.5 s.
+- Boot splash: 12 px title, live I2C / BME680 / BSEC status (BSEC calibration
+  level), and firmware version (1.0.0); minimum 3 s, status line every 0.5 s.
 - Scans the I2C bus at boot and auto-selects the OLED/BME680 addresses.
 - Bosch BSEC2 runs the BME680 at the LP rate (3 s) with the 3.3 V / 4-day IAQ
   configuration.
@@ -76,6 +76,13 @@ idf.py build flash monitor -p /dev/ttyACM0
 
 See the top-level [`README.md`](../README.md#air-quality-ranges) for the full
 tables and caveats.
+
+## Controls
+
+- **Long press BOOT (3 s)**: turn the OLED off; long press again to turn it on.
+- Press **RESET** to reboot; the display comes back on at boot.
+- BOOT is GPIO9 (active low). Holding it during reset/power-up enters download
+  mode, so only press it after boot.
 
 ## Version
 

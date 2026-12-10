@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "driver/i2c_master.h"
@@ -31,3 +32,6 @@ int bme680_poll(bme680_reading_t *out);
 
 /** True once the BSEC library and configuration were accepted. */
 bool bme680_air_quality_ready(void);
+
+/** Report the last known BSEC calibration level (0-3). */
+bool bme680_bsec_calibration(uint8_t *accuracy);

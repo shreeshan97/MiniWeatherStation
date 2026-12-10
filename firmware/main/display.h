@@ -33,3 +33,7 @@ void display_fill_rect(int x, int y, int width, int height, bool on);
 
 /** True once display_init() has succeeded. */
 bool display_ready(void);
+bool display_is_on(void);
+
+/** Turn the panel on/off (SSD1306 display enable). */
+void display_set_on(bool on);
