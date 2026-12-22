@@ -11,7 +11,6 @@ typedef struct {
     float humidity_pct;
     float pressure_hpa;
     float gas_kohm;
-    bool gas_valid;
 
     /* BSEC outputs (valid once has_air_quality is set) */
     float iaq;
@@ -21,17 +20,30 @@ typedef struct {
     bool has_air_quality;
 } bme680_reading_t;
 
-/** Add the sensor to the bus, initialise BSEC and restore its state. */
+/** Add the sensor to the bus and start T/P/H-only measurements (heater off). */
 bool bme680_begin(i2c_master_bus_handle_t bus, uint8_t addr);
 
 /**
- * Poll BSEC. Returns 1 when new outputs were produced, 0 when nothing is due,
- * and -1 on a bus/BSEC error.
+ * Initialise BSEC, restore its saved state and switch the sensor to mixed
+ * LP (T/P/H, 3 s) + ULP (gas/IAQ, 300 s) operation.
+ */
+bool bme680_enable_air_quality(void);
+
+/** Stop BSEC and return to T/P/H-only measurements with the heater off. */
+void bme680_disable_air_quality(void);
+
+/** Read or update the NVS-persisted Gas/IAQ enabled flag. */
+bool bme680_gas_enabled(void);
+bool bme680_save_gas_enabled(bool enabled);
+
+/**
+ * Poll the sensor. Returns 1 when new outputs were produced, 0 when nothing
+ * is due, and -1 on a bus/BSEC error.
  */
 int bme680_poll(bme680_reading_t *out);
 
-/** True once the BSEC library and configuration were accepted. */
+/** True once BSEC air-quality operation is active. */
 bool bme680_air_quality_ready(void);
 
-/** Report the last known BSEC calibration level (0-3). */
-bool bme680_bsec_calibration(uint8_t *accuracy);
+/** Last stored/restored BSEC calibration level (0-3). */
+uint8_t bme680_calibration_level(void);

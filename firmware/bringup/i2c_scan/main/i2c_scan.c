@@ -8,7 +8,7 @@
  *
  * Build/flash:
  *   idf.py set-target esp32c3
- *   idf.py build flash monitor -p /dev/ttyACM0
+ *   idf.py build flash monitor -p /dev/ttyACM1
  */
 
 #include <stdbool.h>

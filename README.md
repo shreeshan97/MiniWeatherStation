@@ -3,21 +3,31 @@
 A compact indoor weather station built around an **ESP32-C3 Super Mini**, a
 **Bosch BME680** environmental sensor, and a **0.91" 128x32 SSD1306 OLED**.
 
-Temperature, humidity, pressure and gas resistance come from the BME680. Bosch
-**BSEC2** turns the raw gas resistance into an **Indoor Air Quality index (IAQ)**
-and a **breath-VOC equivalent** estimate, both shown on the OLED.
+Temperature, humidity and pressure come from the BME680. After enabling air
+quality with the BOOT button, Bosch **BSEC2** turns the raw gas resistance into
+an **Indoor Air Quality index (IAQ)** and a **breath-VOC equivalent** estimate,
+shown on a third OLED page.
 
 ## Features
 
-- Temperature, humidity, barometric pressure and gas resistance.
-- IAQ (0–500) and breath-VOC equivalent (bVOCe, ppm) via Bosch BSEC2.
+- Temperature, humidity and barometric pressure by default, with the gas heater
+  off.
+- Optional IAQ (0–500) and breath-VOC equivalent (bVOCe, ppm) via Bosch BSEC2;
+  enabled from the BOOT button, then gas/IAQ updates every 5 minutes while
+  T/H/P update every 3 seconds.
 - ISA pressure altitude referenced to 1013.25 hPa.
-- Three auto-rotating screens on a 128x32 OLED (3 s each).
-- Boot splash with live I2C / BME680 / BSEC status and firmware version.
-- BSEC calibration state persisted in NVS: reboots resume calibration instead of
-  restarting the ~4-day profile.
-- BOOT button: long press (3 s) blanks the OLED; press RESET to reboot and
-  restore the display.
+- Two auto-rotating screens by default (`TMP/HUM`, `ALT/PRS`); enabling air
+  quality adds the third `IAQ/VOC` page (3 s each).
+- Boot splash with live I2C / BME680 status and firmware version; it stays up
+  until the first valid sensor reading, then shows `READY` and starts on
+  `TMP/HUM`.
+- BSEC calibration state and the Gas/IAQ enabled flag persisted in NVS:
+  resets/reboots and firmware downloads resume the saved mode and calibration
+  instead of restarting the ~4-day profile.
+- BOOT button (30 ms debounce): short press (hold 500 ms, release) toggles the
+  OLED on/off; long press (hold 3 s) toggles Gas/IAQ and the third page,
+  showing the splash sequence either way and returning to `TMP/HUM`. Press
+  RESET to reboot and restore the display on.
 - Standalone operation — any USB power source works; no host or serial
   connection is needed after flashing.
 
@@ -40,11 +50,20 @@ Full wiring details: [`hardware/docs/hardware-map.md`](hardware/docs/hardware-ma
 
 ## Screens
 
-The display cycles every 3 seconds:
+The display cycles every 3 seconds; by default only the first two pages are
+active:
 
 ```
-TMP 30.1 C          ALT 879 m           IAQ *72
-HUM 40.9 %          PRS 912 hPa         VOC 0.8 ppm
+TMP 30.1 C          ALT 879 m
+HUM 40.9 %          PRS 912 hPa
+```
+
+Long-pressing BOOT toggles Gas/IAQ and the third page; the choice is saved in
+NVS and restored after reset (values update every 5 minutes):
+
+```
+IAQ *72
+VOC 0.8 ppm
 ```
 
 - Values are drawn with a large 10x16 font; units use a smaller 8x12 font.
@@ -98,7 +117,7 @@ Requires ESP-IDF v6.1.x:
 . "$IDF_PATH/export.sh"
 cd firmware
 idf.py set-target esp32c3
-idf.py build flash monitor -p /dev/ttyACM0
+idf.py build flash monitor -p /dev/ttyACM1   # or your ttyACM* port
 ```
 
 There is also a standalone I2C scanner under `firmware/bringup/i2c_scan` for

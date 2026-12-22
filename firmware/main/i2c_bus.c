@@ -35,7 +35,7 @@ i2c_master_bus_handle_t i2c_bus_get(void)
     return s_bus;
 }
 
-bool i2c_bus_probe(uint8_t addr)
+static bool i2c_bus_probe(uint8_t addr)
 {
     if (s_bus == NULL) {
         return false;

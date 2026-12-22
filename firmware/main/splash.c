@@ -26,7 +26,7 @@ void splash_start(const char *version)
 
     char buf[24];
     snprintf(buf, sizeof(buf), "v%s", version != NULL ? version : "?");
-    display_text(4, 24, buf, 1);
+    display_text(4, 24, buf);
 
     display_flush();
 }
@@ -39,7 +39,7 @@ void splash_status(const char *message)
 
     display_fill_rect(0, 14, OLED_WIDTH, 8, false);
     if (message != NULL) {
-        display_text(4, 14, message, 1);
+        display_text(4, 14, message);
     }
     display_flush();
 

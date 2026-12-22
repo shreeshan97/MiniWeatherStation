@@ -1,11 +1,14 @@
 #include "button.h"
 
+#include <stdbool.h>
+
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #define BUTTON_GPIO         GPIO_NUM_9 /* BOOT button, active low */
 #define BUTTON_DEBOUNCE_MS  30
+#define BUTTON_SHORT_MS     500
 #define BUTTON_LONG_MS      3000
 
 static bool s_last_raw;
@@ -52,7 +55,12 @@ button_event_t button_poll(void)
             s_long_fired = false;
             s_press_start = now;
         } else {
+            bool was_down = s_down;
             s_down = false;
+            if (was_down && !s_long_fired &&
+                (now - s_press_start) >= pdMS_TO_TICKS(BUTTON_SHORT_MS)) {
+                return BUTTON_EVENT_CLICK;
+            }
         }
     }
 

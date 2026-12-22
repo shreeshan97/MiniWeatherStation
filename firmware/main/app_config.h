@@ -21,8 +21,9 @@
 #define SEA_LEVEL_PRESSURE_HPA 1013.25f
 
 /* Timing */
-#define POLL_PERIOD_MS       100
+#define POLL_PERIOD_MS       20
 #define PAGE_PERIOD_MS       3000
+#define SENSOR_PERIOD_MS     3000
 #define SENSOR_RETRY_MS      5000
 #define SPLASH_MIN_MS        3000
 #define SPLASH_STATUS_MS     500

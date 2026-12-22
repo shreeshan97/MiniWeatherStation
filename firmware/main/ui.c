@@ -55,7 +55,6 @@ void ui_render(ui_page_t page, const bme680_reading_t *reading, float altitude_m
     display_clear();
 
     if (reading == NULL) {
-        ui_render_error("NO DATA", "PLEASE WAIT");
         return;
     }
 
@@ -88,10 +87,10 @@ void ui_render_error(const char *line1, const char *line2)
 {
     display_clear();
     if (line1 != NULL) {
-        display_text_centered(4, line1, 1);
+        display_text_centered(4, line1);
     }
     if (line2 != NULL) {
-        display_text_centered(20, line2, 1);
+        display_text_centered(20, line2);
     }
     display_flush();
 }

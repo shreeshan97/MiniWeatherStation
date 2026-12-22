@@ -122,46 +122,47 @@ void display_flush(void)
     esp_lcd_panel_draw_bitmap(s_panel, 0, 0, OLED_WIDTH, OLED_HEIGHT, s_fb);
 }
 
-static void draw_char_8x8(int x, int y, unsigned char c, int scale, bool invert)
+static void draw_char_8x8(int x, int y, unsigned char c)
 {
     const uint8_t *glyph = font8x8_basic[c];
     for (int row = 0; row < 8; row++) {
         uint8_t bits = glyph[row];
         for (int col = 0; col < 8; col++) {
+            if (bits & (1u << col)) {
+                fb_set_px(x + col, y + row);
+            }
+        }
+    }
+}
+
+/* 8 source rows -> 12 output rows (1.5x, nearest neighbour). */
+static const uint8_t s_row_map_12[12] = {0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7};
+
+static void draw_char_8x12(int x, int y, unsigned char c, bool invert)
+{
+    const uint8_t *glyph = font8x8_basic[c];
+    for (int row = 0; row < 12; row++) {
+        uint8_t bits = glyph[s_row_map_12[row]];
+        for (int col = 0; col < 8; col++) {
             if ((bits & (1u << col)) == 0) {
                 continue;
             }
-            for (int dy = 0; dy < scale; dy++) {
-                for (int dx = 0; dx < scale; dx++) {
-                    if (invert) {
-                        fb_clear_px(x + col * scale + dx, y + row * scale + dy);
-                    } else {
-                        fb_set_px(x + col * scale + dx, y + row * scale + dy);
-                    }
-                }
+            if (invert) {
+                fb_clear_px(x + col, y + row);
+            } else {
+                fb_set_px(x + col, y + row);
             }
         }
     }
 }
 
-void display_text(int x, int y, const char *text, int scale)
+static unsigned char text_char(const char *p)
 {
-    if (s_panel == NULL || text == NULL || scale < 1) {
-        return;
-    }
-
-    int cursor_x = x;
-    for (const char *p = text; *p != '\0'; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c < 32 || c > 126) {
-            c = ' ';
-        }
-        draw_char_8x8(cursor_x, y, c, scale, false);
-        cursor_x += 8 * scale;
-    }
+    unsigned char c = (unsigned char)*p;
+    return (c < 32 || c > 126) ? (unsigned char)' ' : c;
 }
 
-void display_text_inverted(int x, int y, const char *text)
+void display_text(int x, int y, const char *text)
 {
     if (s_panel == NULL || text == NULL) {
         return;
@@ -169,70 +170,32 @@ void display_text_inverted(int x, int y, const char *text)
 
     int cursor_x = x;
     for (const char *p = text; *p != '\0'; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c < 32 || c > 126) {
-            c = ' ';
-        }
-        draw_char_8x8(cursor_x, y, c, 1, true);
+        draw_char_8x8(cursor_x, y, text_char(p));
+        cursor_x += 8;
+    }
+}
+
+static void draw_text_8x12(int x, int y, const char *text, bool invert)
+{
+    if (s_panel == NULL || text == NULL) {
+        return;
+    }
+
+    int cursor_x = x;
+    for (const char *p = text; *p != '\0'; p++) {
+        draw_char_8x12(cursor_x, y, text_char(p), invert);
         cursor_x += 8;
     }
 }
 
 void display_text_title_inverted(int x, int y, const char *text)
 {
-    if (s_panel == NULL || text == NULL) {
-        return;
-    }
-
-    /* 8 source rows -> 12 output rows (1.5x, nearest neighbour). */
-    static const uint8_t row_map[12] = {0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7};
-
-    int cursor_x = x;
-    for (const char *p = text; *p != '\0'; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c < 32 || c > 126) {
-            c = ' ';
-        }
-        const uint8_t *glyph = font8x8_basic[c];
-        for (int row = 0; row < 12; row++) {
-            uint8_t bits = glyph[row_map[row]];
-            for (int col = 0; col < 8; col++) {
-                if ((bits & (1u << col)) == 0) {
-                    continue;
-                }
-                fb_clear_px(cursor_x + col, y + row);
-            }
-        }
-        cursor_x += 8;
-    }
+    draw_text_8x12(x, y, text, true);
 }
 
 void display_text_medium(int x, int y, const char *text)
 {
-    if (s_panel == NULL || text == NULL) {
-        return;
-    }
-
-    /* 8 source rows -> 12 output rows (1.5x, nearest neighbour). */
-    static const uint8_t row_map[12] = {0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7};
-
-    int cursor_x = x;
-    for (const char *p = text; *p != '\0'; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c < 32 || c > 126) {
-            c = ' ';
-        }
-        const uint8_t *glyph = font8x8_basic[c];
-        for (int row = 0; row < 12; row++) {
-            uint8_t bits = glyph[row_map[row]];
-            for (int col = 0; col < 8; col++) {
-                if (bits & (1u << col)) {
-                    fb_set_px(cursor_x + col, y + row);
-                }
-            }
-        }
-        cursor_x += 8;
-    }
+    draw_text_8x12(x, y, text, false);
 }
 
 void display_text_large(int x, int y, const char *text)
@@ -243,10 +206,7 @@ void display_text_large(int x, int y, const char *text)
 
     int cursor_x = x;
     for (const char *p = text; *p != '\0'; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c < 32 || c > 126) {
-            c = ' ';
-        }
+        unsigned char c = text_char(p);
         const uint8_t *glyph = font5x7[c - 32];
         for (int col = 0; col < FONT_LARGE_GLYPH_COLS; col++) {
             uint8_t bits = glyph[col];
@@ -280,15 +240,15 @@ void display_fill_rect(int x, int y, int width, int height, bool on)
     }
 }
 
-void display_text_centered(int y, const char *text, int scale)
+void display_text_centered(int y, const char *text)
 {
     if (text == NULL) {
         return;
     }
-    int width = (int)strlen(text) * 8 * scale;
+    int width = (int)strlen(text) * 8;
     int x = (OLED_WIDTH - width) / 2;
     if (x < 0) {
         x = 0;
     }
-    display_text(x, y, text, scale);
+    display_text(x, y, text);
 }

@@ -10,7 +10,6 @@
 #define FONT_LARGE_GLYPH_ROWS  7
 #define FONT_LARGE_SCALE       2
 #define FONT_LARGE_ADVANCE     12
-#define FONT_LARGE_CELL_H      16
 
 /* ASCII 0x20..0x7E; bit 0 = top row, one byte per column. */
 extern const uint8_t font5x7[95][FONT_LARGE_GLYPH_COLS];

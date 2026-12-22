@@ -1,6 +1,5 @@
 #include "bme680.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #include "app_config.h"
@@ -23,6 +22,7 @@ static const char *TAG = "bme680";
 #define NVS_NAMESPACE              "weather"
 #define NVS_KEY_STATE              "bsec_state"
 #define NVS_KEY_ACCURACY           "bsec_acc"
+#define NVS_KEY_GAS_ENABLED        "gas_enabled"
 
 static i2c_master_dev_handle_t s_i2c_dev;
 static struct bme68x_dev s_dev;
@@ -30,18 +30,32 @@ static struct bme68x_conf s_conf;
 static bool s_sensor_ready;
 
 static bool s_bsec_ready;
-static uint8_t s_calibration_accuracy;
-static bool s_calibration_known;
+static uint8_t s_stored_accuracy;
 static int64_t s_next_call_ns;
 static bsec_output_t s_outputs[BSEC_NUMBER_OUTPUTS];
-static uint8_t s_n_outputs;
-static uint8_t s_last_accuracy;
 static int64_t s_last_save_us;
+static bool s_have_temp;
+static bool s_have_hum;
+static bool s_have_pres;
 
 static bool s_nvs_ready;
 static nvs_handle_t s_nvs;
 
 static uint8_t s_work[BSEC_MAX_WORKBUFFER_SIZE];
+
+/* BSEC return codes: < 0 error, 0 OK, > 0 warning (operation still valid). */
+static bool bsec_ok_or_warn(bsec_library_return_t rslt, const char *what)
+{
+    if (rslt > BSEC_OK) {
+        ESP_LOGW(TAG, "%s warning (%d)", what, rslt);
+        return true;
+    }
+    if (rslt < BSEC_OK) {
+        ESP_LOGE(TAG, "%s failed (%d)", what, rslt);
+        return false;
+    }
+    return true;
+}
 
 static uint32_t state_hash(const uint8_t *data, uint32_t length)
 {
@@ -99,6 +113,27 @@ static void bme680_release(void)
     s_bsec_ready = false;
 }
 
+static void reset_bsec_tracking(void)
+{
+    s_stored_accuracy = 0;
+    s_next_call_ns = 0;
+    s_last_save_us = esp_timer_get_time();
+    s_have_temp = false;
+    s_have_hum = false;
+    s_have_pres = false;
+}
+
+static void configure_environment_defaults(void)
+{
+    s_conf = (struct bme68x_conf){
+        .os_hum = BME68X_OS_2X,
+        .os_temp = BME68X_OS_2X,
+        .os_pres = BME68X_OS_4X,
+        .filter = BME68X_FILTER_SIZE_3,
+        .odr = BME68X_ODR_NONE,
+    };
+}
+
 static void nvs_init_once(void)
 {
     if (s_nvs_ready) {
@@ -127,6 +162,7 @@ static void bsec_restore_state(void)
         return;
     }
 
+    bool state_restored = false;
     size_t length = BSEC_MAX_STATE_BLOB_SIZE;
     uint8_t state[BSEC_MAX_STATE_BLOB_SIZE];
 
@@ -136,10 +172,9 @@ static void bsec_restore_state(void)
                  (unsigned)length, (unsigned)state_hash(state, (uint32_t)length));
         bsec_library_return_t rslt = bsec_set_state(state, (uint32_t)length,
                                                     s_work, sizeof(s_work));
-        if (rslt == BSEC_OK) {
+        if (bsec_ok_or_warn(rslt, "BSEC state restore")) {
+            state_restored = true;
             ESP_LOGI(TAG, "BSEC state restored (%u bytes)", (unsigned)length);
-        } else {
-            ESP_LOGW(TAG, "BSEC state restore failed (%d)", rslt);
         }
     } else if (err != ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGW(TAG, "NVS state read failed: %s", esp_err_to_name(err));
@@ -147,21 +182,28 @@ static void bsec_restore_state(void)
 
     uint8_t accuracy;
     if (nvs_get_u8(s_nvs, NVS_KEY_ACCURACY, &accuracy) == ESP_OK) {
-        s_calibration_accuracy = accuracy;
-        s_calibration_known = true;
         ESP_LOGI(TAG, "BSEC calibration level restored: %u/3", accuracy);
+        if (state_restored) {
+            s_stored_accuracy = accuracy;
+        }
     }
 }
 
 static void bsec_save_state(uint8_t accuracy)
 {
-    if (!s_nvs_ready) {
+    if (!s_nvs_ready || accuracy == 0) {
+        return;
+    }
+
+    /* Never let a transient lower accuracy during post-restore revalidation
+     * overwrite a higher saved calibration level. */
+    if (accuracy < s_stored_accuracy) {
         return;
     }
 
     int64_t now = esp_timer_get_time();
-    bool changed = accuracy != s_last_accuracy;
-    bool due = s_last_save_us == 0 || (now - s_last_save_us) >= BSEC_SAVE_PERIOD_US;
+    bool changed = accuracy != s_stored_accuracy;
+    bool due = (now - s_last_save_us) >= BSEC_SAVE_PERIOD_US;
     if (!changed && !due) {
         return;
     }
@@ -170,17 +212,15 @@ static void bsec_save_state(uint8_t accuracy)
     uint32_t length = BSEC_MAX_STATE_BLOB_SIZE;
     bsec_library_return_t rslt = bsec_get_state(0, state, sizeof(state),
                                                 s_work, sizeof(s_work), &length);
-    if (rslt == BSEC_OK) {
+    if (bsec_ok_or_warn(rslt, "BSEC get state")) {
         uint32_t hash = state_hash(state, length);
         esp_err_t blob_err = nvs_set_blob(s_nvs, NVS_KEY_STATE, state, length);
         esp_err_t acc_err = nvs_set_u8(s_nvs, NVS_KEY_ACCURACY, accuracy);
         esp_err_t commit_err = nvs_commit(s_nvs);
         if (blob_err == ESP_OK && acc_err == ESP_OK && commit_err == ESP_OK) {
-            s_calibration_accuracy = accuracy;
-            s_calibration_known = true;
             ESP_LOGI(TAG, "BSEC state saved (%u bytes, hash %08X, accuracy %u)",
                      (unsigned)length, (unsigned)hash, accuracy);
-            s_last_accuracy = accuracy;
+            s_stored_accuracy = accuracy;
             s_last_save_us = now;
         } else {
             ESP_LOGE(TAG, "BSEC state save failed: blob=%s acc=%s commit=%s",
@@ -195,12 +235,34 @@ bool bme680_air_quality_ready(void)
     return s_bsec_ready;
 }
 
-bool bme680_bsec_calibration(uint8_t *accuracy)
+uint8_t bme680_calibration_level(void)
 {
-    if (!s_calibration_known || accuracy == NULL) {
+    return s_stored_accuracy;
+}
+
+bool bme680_gas_enabled(void)
+{
+    if (!s_nvs_ready) {
         return false;
     }
-    *accuracy = s_calibration_accuracy;
+    uint8_t enabled = 0;
+    return nvs_get_u8(s_nvs, NVS_KEY_GAS_ENABLED, &enabled) == ESP_OK && enabled != 0;
+}
+
+bool bme680_save_gas_enabled(bool enabled)
+{
+    if (!s_nvs_ready) {
+        return false;
+    }
+    esp_err_t err = nvs_set_u8(s_nvs, NVS_KEY_GAS_ENABLED, enabled ? 1 : 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(s_nvs);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "gas_enabled save failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    ESP_LOGI(TAG, "gas_enabled=%u saved", enabled ? 1u : 0u);
     return true;
 }
 
@@ -237,25 +299,30 @@ bool bme680_begin(i2c_master_bus_handle_t bus, uint8_t addr)
     }
     s_sensor_ready = true;
 
-    s_conf = (struct bme68x_conf){
-        .os_hum = BME68X_OS_2X,
-        .os_temp = BME68X_OS_2X,
-        .os_pres = BME68X_OS_4X,
-        .filter = BME68X_FILTER_SIZE_3,
-        .odr = BME68X_ODR_NONE,
-    };
+    configure_environment_defaults();
 
     nvs_init_once();
-    s_next_call_ns = 0;
-    s_n_outputs = 0;
-    s_last_accuracy = 0xFF;
-    s_last_save_us = 0;
-    s_calibration_known = false;
+    reset_bsec_tracking();
+
+    ESP_LOGI(TAG, "BME680 ready at 0x%02X (chip id 0x%02X), T/P/H only, heater off",
+             addr, s_dev.chip_id);
+    return true;
+}
+
+bool bme680_enable_air_quality(void)
+{
+    if (!s_sensor_ready) {
+        return false;
+    }
+    if (s_bsec_ready) {
+        return true;
+    }
+
+    reset_bsec_tracking();
 
     bsec_library_return_t bsec_rslt = bsec_init();
-    if (bsec_rslt != BSEC_OK) {
-        ESP_LOGE(TAG, "bsec_init failed (%d)", bsec_rslt);
-        return true; /* sensor still works for T/P/H */
+    if (!bsec_ok_or_warn(bsec_rslt, "bsec_init")) {
+        return false;
     }
 
     bsec_version_t version;
@@ -266,45 +333,61 @@ bool bme680_begin(i2c_master_bus_handle_t bus, uint8_t addr)
 
     bsec_rslt = bsec_set_configuration(bsec_config_iaq, bsec_config_iaq_len,
                                        s_work, sizeof(s_work));
-    if (bsec_rslt != BSEC_OK) {
-        ESP_LOGE(TAG, "bsec_set_configuration failed (%d)", bsec_rslt);
-        return true;
+    if (!bsec_ok_or_warn(bsec_rslt, "bsec_set_configuration")) {
+        return false;
     }
     ESP_LOGI(TAG, "BSEC config applied: %u bytes", (unsigned)bsec_config_iaq_len);
 
     bsec_restore_state();
 
-    bsec_sensor_configuration_t requested[BSEC_NUMBER_OUTPUTS];
-    uint8_t n_requested = 0;
-    const uint8_t ids[] = {
-        BSEC_OUTPUT_IAQ,
-        BSEC_OUTPUT_BREATH_VOC_EQUIVALENT,
-        BSEC_OUTPUT_CO2_EQUIVALENT,
-        BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_TEMPERATURE,
-        BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_HUMIDITY,
-        BSEC_OUTPUT_RAW_PRESSURE,
-        BSEC_OUTPUT_RAW_GAS,
+    /* Mixed rates: T/P/H every 3 s (LP), gas outputs every 300 s (ULP).
+     * All outputs that need the gas heater must share the ULP rate. */
+    const struct {
+        uint8_t id;
+        float rate;
+    } subs[] = {
+        {BSEC_OUTPUT_IAQ, BSEC_SAMPLE_RATE_ULP},
+        {BSEC_OUTPUT_BREATH_VOC_EQUIVALENT, BSEC_SAMPLE_RATE_ULP},
+        {BSEC_OUTPUT_CO2_EQUIVALENT, BSEC_SAMPLE_RATE_ULP},
+        {BSEC_OUTPUT_RAW_GAS, BSEC_SAMPLE_RATE_ULP},
+        {BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_TEMPERATURE, BSEC_SAMPLE_RATE_LP},
+        {BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_HUMIDITY, BSEC_SAMPLE_RATE_LP},
+        {BSEC_OUTPUT_RAW_PRESSURE, BSEC_SAMPLE_RATE_LP},
     };
-    for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++) {
-        requested[n_requested].sensor_id = ids[i];
-        requested[n_requested].sample_rate = BSEC_SAMPLE_RATE_LP;
+
+    bsec_sensor_configuration_t requested[sizeof(subs) / sizeof(subs[0])];
+    uint8_t n_requested = 0;
+    for (size_t i = 0; i < sizeof(subs) / sizeof(subs[0]); i++) {
+        requested[n_requested].sensor_id = subs[i].id;
+        requested[n_requested].sample_rate = subs[i].rate;
         n_requested++;
     }
 
     bsec_sensor_configuration_t required[BSEC_MAX_PHYSICAL_SENSOR];
     uint8_t n_required = BSEC_MAX_PHYSICAL_SENSOR;
     bsec_rslt = bsec_update_subscription(requested, n_requested, required, &n_required);
-    if (bsec_rslt != BSEC_OK) {
-        ESP_LOGE(TAG, "bsec_update_subscription failed (%d)", bsec_rslt);
-        return true;
+    /* Warning 14 (sample-rate mismatch) is expected with mixed LP/ULP rates. */
+    if (!bsec_ok_or_warn(bsec_rslt, "bsec_update_subscription")) {
+        return false;
     }
 
     s_bsec_ready = true;
-    ESP_LOGI(TAG, "BME680 + BSEC ready at 0x%02X (chip id 0x%02X)", addr, s_dev.chip_id);
+    ESP_LOGI(TAG, "BSEC ready: T/P/H LP (3 s), gas/IAQ ULP (300 s)");
     return true;
 }
 
-static bool add_input(bsec_input_t *inputs, uint8_t *n, int64_t ts,
+void bme680_disable_air_quality(void)
+{
+    if (!s_bsec_ready) {
+        return;
+    }
+    s_bsec_ready = false;
+    reset_bsec_tracking();
+    configure_environment_defaults();
+    ESP_LOGI(TAG, "BSEC disabled: T/P/H only, heater off");
+}
+
+static void add_input(bsec_input_t *inputs, uint8_t *n, int64_t ts,
                       uint8_t sensor_id, float signal)
 {
     inputs[*n].time_stamp = ts;
@@ -312,7 +395,74 @@ static bool add_input(bsec_input_t *inputs, uint8_t *n, int64_t ts,
     inputs[*n].signal_dimensions = 1;
     inputs[*n].sensor_id = sensor_id;
     (*n)++;
-    return true;
+}
+
+/* Run one forced-mode TPH(G) measurement using the current s_conf. */
+static int trigger_forced_measurement(bool run_gas, uint16_t heater_temp,
+                                      uint16_t heater_dur,
+                                      struct bme68x_data *data)
+{
+    if (bme68x_set_conf(&s_conf, &s_dev) != BME68X_OK) {
+        return -1;
+    }
+
+    struct bme68x_heatr_conf heatr = {
+        .enable = run_gas ? BME68X_ENABLE : BME68X_DISABLE,
+        .heatr_temp = heater_temp,
+        .heatr_dur = heater_dur,
+    };
+    if (bme68x_set_heatr_conf(BME68X_FORCED_MODE, &heatr, &s_dev) != BME68X_OK) {
+        return -1;
+    }
+    if (bme68x_set_op_mode(BME68X_FORCED_MODE, &s_dev) != BME68X_OK) {
+        return -1;
+    }
+
+    uint32_t duration_us = bme68x_get_meas_dur(BME68X_FORCED_MODE, &s_conf, &s_dev);
+    if (run_gas) {
+        duration_us += (uint32_t)heater_dur * 1000u;
+    }
+    s_dev.delay_us(duration_us, s_dev.intf_ptr);
+
+    uint8_t n_data = 0;
+    memset(data, 0, sizeof(*data));
+    for (int attempt = 0; attempt < 5; attempt++) {
+        if (bme68x_get_data(BME68X_FORCED_MODE, data, &n_data, &s_dev) == BME68X_OK &&
+            n_data > 0) {
+            return 1;
+        }
+        s_dev.delay_us(20000, s_dev.intf_ptr);
+    }
+
+    ESP_LOGW(TAG, "no measurement data");
+    return 0;
+}
+
+static int poll_environment(bme680_reading_t *out, int64_t now_ns)
+{
+    s_next_call_ns = now_ns + (int64_t)SENSOR_PERIOD_MS * 1000000LL;
+
+    struct bme68x_data data;
+    int rc = trigger_forced_measurement(false, 300, 100, &data);
+    if (rc <= 0) {
+        return rc;
+    }
+
+    bme680_reading_t reading = *out;
+    reading.temperature_c = (float)data.temperature / 100.0f;
+    reading.humidity_pct = (float)data.humidity / 1000.0f;
+    reading.pressure_hpa = (float)data.pressure / 100.0f;
+    reading.gas_kohm = 0.0f;
+    reading.iaq = 0.0f;
+    reading.voc_ppm = 0.0f;
+    reading.co2_ppm = 0.0f;
+    reading.has_air_quality = false;
+    reading.iaq_accuracy = 0;
+    *out = reading;
+
+    ESP_LOGI(TAG, "%.2f C, %.2f %%RH, %.1f hPa", reading.temperature_c,
+             reading.humidity_pct, reading.pressure_hpa);
+    return 1;
 }
 
 int bme680_poll(bme680_reading_t *out)
@@ -320,20 +470,20 @@ int bme680_poll(bme680_reading_t *out)
     if (!s_sensor_ready || out == NULL) {
         return -1;
     }
-    if (!s_bsec_ready) {
-        return 0;
-    }
 
     int64_t now_ns = esp_timer_get_time() * 1000;
     if (s_next_call_ns != 0 && now_ns < s_next_call_ns) {
         return 0;
     }
 
+    if (!s_bsec_ready) {
+        return poll_environment(out, now_ns);
+    }
+
     bsec_bme_settings_t settings;
     memset(&settings, 0, sizeof(settings));
     bsec_library_return_t bsec_rslt = bsec_sensor_control(now_ns, &settings);
-    if (bsec_rslt != BSEC_OK) {
-        ESP_LOGW(TAG, "bsec_sensor_control failed (%d)", bsec_rslt);
+    if (!bsec_ok_or_warn(bsec_rslt, "bsec_sensor_control")) {
         return -1;
     }
     s_next_call_ns = settings.next_call;
@@ -348,42 +498,12 @@ int bme680_poll(bme680_reading_t *out)
     s_conf.filter = BME68X_FILTER_SIZE_3;
     s_conf.odr = BME68X_ODR_NONE;
 
-    if (bme68x_set_conf(&s_conf, &s_dev) != BME68X_OK) {
-        return -1;
-    }
-
-    struct bme68x_heatr_conf heatr = {
-        .enable = settings.run_gas ? BME68X_ENABLE : BME68X_DISABLE,
-        .heatr_temp = settings.heater_temperature,
-        .heatr_dur = settings.heater_duration,
-    };
-    if (bme68x_set_heatr_conf(BME68X_FORCED_MODE, &heatr, &s_dev) != BME68X_OK) {
-        return -1;
-    }
-    if (bme68x_set_op_mode(BME68X_FORCED_MODE, &s_dev) != BME68X_OK) {
-        return -1;
-    }
-
-    uint32_t duration_us = bme68x_get_meas_dur(BME68X_FORCED_MODE, &s_conf, &s_dev);
-    if (settings.run_gas) {
-        duration_us += (uint32_t)settings.heater_duration * 1000u;
-    }
-    s_dev.delay_us(duration_us, s_dev.intf_ptr);
-
     struct bme68x_data data;
-    uint8_t n_data = 0;
-    memset(&data, 0, sizeof(data));
-
-    for (int attempt = 0; attempt < 5; attempt++) {
-        if (bme68x_get_data(BME68X_FORCED_MODE, &data, &n_data, &s_dev) == BME68X_OK &&
-            n_data > 0) {
-            break;
-        }
-        s_dev.delay_us(20000, s_dev.intf_ptr);
-    }
-    if (n_data == 0) {
-        ESP_LOGW(TAG, "no measurement data");
-        return 0;
+    int rc = trigger_forced_measurement(settings.run_gas != 0,
+                                        settings.heater_temperature,
+                                        settings.heater_duration, &data);
+    if (rc <= 0) {
+        return rc;
     }
 
     bsec_input_t inputs[BSEC_MAX_PHYSICAL_SENSOR];
@@ -415,24 +535,21 @@ int bme680_poll(bme680_reading_t *out)
         return 0;
     }
 
-    s_n_outputs = BSEC_NUMBER_OUTPUTS;
-    bsec_rslt = bsec_do_steps(inputs, n_inputs, s_outputs, &s_n_outputs);
-    if (bsec_rslt != BSEC_OK || s_n_outputs == 0) {
-        ESP_LOGW(TAG, "bsec_do_steps failed (%d, n=%u)", bsec_rslt, s_n_outputs);
+    uint8_t n_outputs = BSEC_NUMBER_OUTPUTS;
+    bsec_rslt = bsec_do_steps(inputs, n_inputs, s_outputs, &n_outputs);
+    if (!bsec_ok_or_warn(bsec_rslt, "bsec_do_steps") || n_outputs == 0) {
         return 0;
     }
 
     bme680_reading_t reading = *out;
-    bool got_iaq = false;
 
-    for (uint8_t i = 0; i < s_n_outputs; i++) {
+    for (uint8_t i = 0; i < n_outputs; i++) {
         const bsec_output_t *o = &s_outputs[i];
         switch (o->sensor_id) {
         case BSEC_OUTPUT_IAQ:
             reading.iaq = o->signal;
             reading.iaq_accuracy = o->accuracy;
             reading.has_air_quality = true;
-            got_iaq = true;
             break;
         case BSEC_OUTPUT_BREATH_VOC_EQUIVALENT:
             reading.voc_ppm = o->signal;
@@ -442,26 +559,32 @@ int bme680_poll(bme680_reading_t *out)
             break;
         case BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_TEMPERATURE:
             reading.temperature_c = o->signal;
+            s_have_temp = true;
             break;
         case BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_HUMIDITY:
             reading.humidity_pct = o->signal;
+            s_have_hum = true;
             break;
         case BSEC_OUTPUT_RAW_PRESSURE:
             reading.pressure_hpa = o->signal / 100.0f;
+            s_have_pres = true;
             break;
         case BSEC_OUTPUT_RAW_GAS:
             reading.gas_kohm = o->signal / 1000.0f;
-            reading.gas_valid = true;
             break;
         default:
             break;
         }
     }
 
-    /* Fall back to the raw measurement if BSEC did not provide T/P/H. */
-    if (!got_iaq && !reading.has_air_quality) {
+    /* Fall back to the raw measurement until BSEC provides each T/P/H output. */
+    if (!s_have_temp) {
         reading.temperature_c = (float)data.temperature / 100.0f;
+    }
+    if (!s_have_hum) {
         reading.humidity_pct = (float)data.humidity / 1000.0f;
+    }
+    if (!s_have_pres) {
         reading.pressure_hpa = (float)data.pressure / 100.0f;
     }
 
